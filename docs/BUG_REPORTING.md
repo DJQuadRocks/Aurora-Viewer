@@ -74,15 +74,20 @@ What each part tells the one who fixes it:
   panic's stack.
 - **Exit code**, when the watcher saw the end, with its usual meaning:
   `0x00000001` is what Task Manager's End task gives (often after a
-  freeze), `0xC0000409` a fast fail (abort, out of memory), `0xC00000FD`
-  a stack overflow.
+  freeze), `0xCFFFFFFF` that Windows ended a viewer it judged not
+  responding (the "Close the program" of a window marked "Not
+  responding"), `0xC0000409` a fast fail (abort, out of memory),
+  `0xC00000FD` a stack overflow.
 - **End of session**, when the watcher did not see it (it stopped with the
   viewer): the duration then comes from the last sign of life (`alive.txt`,
   every 5 s), and a Windows start right after it says the system went down
   (system crash, power loss). A shutdown or restart of Windows itself is
   heard by the watcher and never reported. On Linux, a viewer stopped by
   SIGTERM, SIGHUP or SIGINT (log out, shutdown, a closed terminal, Ctrl+C)
-  is not reported either.
+  is not reported either. Nor is a new version that an update's helper
+  ended before its first frame and rolled back, the previous version
+  coming back with its "did not complete" notice; a rollback that could
+  not restore the previous version is still reported.
 - **Window**: answering until the end, or not answering for the last N s.
 - **GPU device lost**: the renderer's device-lost callback fired (driver
   reset, GPU removed).
