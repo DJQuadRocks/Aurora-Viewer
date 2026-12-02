@@ -35,7 +35,10 @@
 //! Viewer flashes its IM well only; where it scrolls the chiclets with two
 //! arrows, a "+N" slot lists those that do not fit, the unread ones kept in
 //! sight first. Without room beside the chat bar (a dock aligned against
-//! the chat island, a narrow bar) they go to the top right.
+//! the chat island, a narrow bar) they go to the top right. When the chat
+//! field is a toolbar block, the row is reserved in that block, beside the
+//! field, on whichever bar holds it (#5555): the bottom bar keeps the row
+//! only while it still draws the chat island.
 
 use super::{ChatUi, ConvAction, presence, sidebar};
 use crate::settings::ChatThumbnails;
@@ -135,6 +138,14 @@ impl Thumbnails {
         }
     }
 
+    /// Open conversations for a test of the row beside the chat block.
+    #[cfg(test)]
+    pub(crate) fn set_bar_conversations_for_test(&mut self, count: usize) {
+        self.place = ChatThumbnails::ChatBar;
+        self.items = (0..count).map(|i| (Uuid::from_u128(i as u128 + 1), 0)).collect();
+        self.slot = None;
+    }
+
     /// How many thumbnails the top bars make room for (at the top right).
     pub fn top_count(&self) -> usize {
         if self.place == ChatThumbnails::TopRight {
@@ -179,6 +190,46 @@ pub fn reserve_top(ctx: &egui::Context, rect: Rect, size: f32, island: bool) {
             ),
         )
     });
+}
+
+fn beside_id() -> egui::Id {
+    egui::Id::unique("conversation_thumbnails_beside")
+}
+
+/// The chat block left the thumbnails `rect` this frame, beside its field
+/// (#5555). `vertical` is a side bar or a drawer that stacks downward: the
+/// squares run along that column, under the field.
+pub fn reserve_beside(ctx: &egui::Context, rect: Rect, size: f32, layer: egui::LayerId, clip: Rect, vertical: bool) {
+    let frame = ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT);
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            beside_id(),
+            (
+                frame,
+                Slot {
+                    rect,
+                    size,
+                    island: false,
+                    layer: Some(layer),
+                    clip: Some(clip),
+                    vertical,
+                },
+            ),
+        )
+    });
+}
+
+/// What `reserve_beside` left this frame.
+fn beside_slot(ctx: &egui::Context) -> Option<Slot> {
+    let frame = ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT);
+    ctx.data(|data| data.get_temp::<(u64, Slot)>(beside_id()))
+        .filter(|(frame_at, _)| *frame_at == frame)
+        .map(|(_, slot)| slot)
+}
+
+#[cfg(test)]
+pub(crate) fn beside_rect(ctx: &egui::Context) -> Option<Rect> {
+    beside_slot(ctx).map(|slot| slot.rect)
 }
 
 pub fn reserve_toolbar(ctx: &egui::Context, rect: Rect, size: f32, layer: egui::LayerId, clip: Rect, vertical: bool) {
@@ -323,10 +374,14 @@ pub fn show(
     if t.items.is_empty() {
         return;
     }
-    let slot = match (t.place, t.slot, top_slot(&ctx)) {
-        (ChatThumbnails::Off, _, _) => return,
-        (ChatThumbnails::ChatBar, Some(slot), _) => slot,
-        (ChatThumbnails::TopRight, _, Some(slot)) => slot,
+    // The composed chat block reserved the row beside the field, on
+    // whichever bar holds it (#5555). That wins over the legacy bottom
+    // slot, which stays empty once the field has left the chat island.
+    let slot = match (t.place, beside_slot(&ctx), t.slot, top_slot(&ctx)) {
+        (ChatThumbnails::Off, _, _, _) => return,
+        (ChatThumbnails::ChatBar, Some(slot), _, _) => slot,
+        (ChatThumbnails::ChatBar, _, Some(slot), _) => slot,
+        (ChatThumbnails::TopRight, _, _, Some(slot)) => slot,
         // the chat bar without room for one: the top right of the windows'
         // area
         _ if !top => return,
