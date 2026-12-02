@@ -363,7 +363,9 @@ mod wearable_editor;
 mod wearable_favorites;
 mod world_click_demo;
 mod world_look;
+mod worn_complete;
 mod worn_demo;
+mod worn_trace;
 
 enum Screen {
     Login,
@@ -1181,6 +1183,10 @@ pub struct App {
     area_search_feed: area_search::Feed,
     /// What the regions send (app/interest_list.rs).
     interest_list: interest_list::InterestList,
+    /// AURORA_WORN_TRACE (app/worn_trace.rs).
+    worn_trace: worn_trace::WornTraceLog,
+    /// Avatars left without what they wear (app/worn_complete.rs).
+    worn_complete: worn_complete::WornComplete,
     /// "Asset blacklist" (World menu).
     blacklist_ui: ui::blacklist::BlacklistUi,
     group_titles_ui: ui::group_titles::GroupTitlesUi,
@@ -2539,6 +2545,8 @@ impl App {
             avatar_render_settings_ui: Default::default(),
             area_search_feed: Default::default(),
             interest_list: Default::default(),
+            worn_trace: Default::default(),
+            worn_complete: Default::default(),
             blacklist_ui: Default::default(),
             group_titles_ui: Default::default(),
             bumps_ui: Default::default(),
@@ -4219,6 +4227,7 @@ impl App {
         self.screen = Screen::Login;
         // (the next session starts in the default mode: asked again there)
         self.interest_list = Default::default();
+        self.worn_complete = Default::default();
         self.login_form.busy = false;
         self.login_form.transition = None;
         self.login_form.pending_connect = None;
@@ -12084,6 +12093,21 @@ impl App {
                 self.world_edits.insert(request);
                 self.send(NetCommand::EditInventory { request, change });
             }
+            // the system folders a new account lacks (#5057,
+            // createCommonSystemCategories), once the region's capabilities
+            // are in: the session refuses an inventory change before them.
+            // The demo's inventory leaves some out on purpose, except as a
+            // new account.
+            if (!self.demo || crate::demo::new_account())
+                && !self.world.teleporting
+                && self.world.main().is_some_and(|r| !r.caps.is_empty())
+            {
+                for change in self.world.inventory.take_common_folders() {
+                    let request = uuid::Uuid::new_v4();
+                    self.world_edits.insert(request);
+                    self.send(NetCommand::EditInventory { request, change });
+                }
+            }
             // outfit restore at login (queues the COF fetch below)
             let second_life = !matches!(self.settings.grid, crate::settings::GridChoice::Custom);
             self.world.update_outfit(second_life, Instant::now());
@@ -12307,7 +12331,9 @@ impl App {
         // part of it this frame draws, the height its details are chosen for
         // a 360° snapshot's face this frame: its camera swapped in, the
         // square photo frame asked (app/capture_360.rs)
+        self.worn_complete_frame();
         self.interest_list_frame();
+        self.worn_trace_frame();
         self.capture_360_frame(&mut gfx.renderer);
         self.outfit_batch_frame();
         self.outfit_portrait_frame(&gfx.renderer);
@@ -25526,6 +25552,9 @@ impl ApplicationHandler for App {
                     if view.starts_with("folders-many") {
                         crate::world::outfit_folders::seed_demo_many(&mut self.world.inventory);
                     }
+                    if view.starts_with("folders-deep") {
+                        crate::world::outfit_folders::seed_demo_deep(&mut self.world.inventory, self.world.agent_id);
+                    }
                 }
                 if view.starts_with("layers") {
                     crate::world::appearance::seed_demo_layers(&mut self.world.inventory, self.world.agent_id);
@@ -25569,7 +25598,13 @@ impl ApplicationHandler for App {
                 self.panels.perf = false;
                 self.appearance_ui.open(
                     match view.as_str() {
-                        "outfits" | "multi-outfits" | "folders-outfits" | "folders-many-outfits" | "wearables-outfits" | "broken" => 1,
+                        "outfits"
+                        | "multi-outfits"
+                        | "folders-outfits"
+                        | "folders-many-outfits"
+                        | "folders-deep-outfits"
+                        | "wearables-outfits"
+                        | "broken" => 1,
                         "worn" | "multi-worn" | "save" | "wearables" | "take-off-folder" => 2,
                         _ => 0,
                     },
