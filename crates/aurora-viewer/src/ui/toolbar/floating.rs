@@ -6,7 +6,7 @@
 //! not, and takes the buttons dropped on it.
 
 use super::drawers::{self, IMPORT_BAR};
-use super::{Bar, Drag, Edit, ToolbarUi, structure};
+use super::{Bar, Edit, ToolbarUi, structure};
 use crate::theme::Palette;
 use crate::ui::{Panels, bars, icons::Icons, menu, widgets};
 use egui::{Id, Vec2};
@@ -86,7 +86,7 @@ pub fn show(
         let display = structure::Display::for_drawer(ctx, bar, &contents, editing);
         // a bar block's buttons, as tall as the dock's (human request,
         // 2026-11-25), like an unfolded drawer's
-        let square = bars::dock::button_size(ctx.content_rect());
+        let square = bars::dock::button_size(crate::ui::bar_scale::screen(ctx));
         let buttons = display.buttons();
         let spacing = ctx.global_style().spacing.item_spacing;
         let widths: Vec<_> = buttons
@@ -108,6 +108,10 @@ pub fn show(
                     structure::DIVIDER_SIZE
                 } else if structure::is_separator(&button.command) {
                     structure::style(ctx, &button.command).size
+                } else if button.command == "bar_chat" {
+                    // The field, and the thumbnail row under it when the
+                    // block stacks downward (#5555).
+                    bars::chrome::height(ctx, &button.command).max(square)
                 } else {
                     square
                 }
@@ -264,11 +268,10 @@ pub fn show(
                     let target = ui.interact(zone, Id::unique(("floating_drop", id)), egui::Sense::hover());
                     super::drop_preview::protect(ctx, zone, ui.layer_id());
                     if !settings.locked
-                        && target.dnd_hover_payload::<Drag>().is_some()
-                        && let Some(drag) = target.dnd_release_payload::<Drag>()
+                        && let Some(drag) = ToolbarUi::released_on(&target)
                     {
                         ctx.data_mut(|data| data.insert_temp(Id::unique("toolbar_drop_handled"), true));
-                        let rank = ctx.pointer_interact_pos().map_or(drawer.buttons.len(), |pos| {
+                        let rank = crate::ui::bar_scale::pointer(ctx).map_or(drawer.buttons.len(), |pos| {
                             super::insertion(&display.full_rects(&rects), pos, vertical)
                         });
                         if let Some(edit) = drawers::insertion_edit(id, rank, &drag) {

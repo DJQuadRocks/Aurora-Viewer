@@ -423,6 +423,7 @@ mod tests {
         let rect = |id: egui::Id| ctx.read_response(id).map(|r| r.rect);
 
         chat.recent_emojis = crate::ui::emoji::recent::Recent::demo("👍😂");
+        chat.recent_emojis.control = crate::settings::RecentEmojisToggle::Arrow;
         chat.recent_emojis.enabled = true;
         for _ in 0..3 {
             frame(&mut chat, vec![]);
@@ -456,6 +457,43 @@ mod tests {
         assert!(open, "the emoji's menu is open");
         assert!(!block_sections, "without the chat block's settings");
         assert!(!chat.recent_emojis.take_toggle());
+        frame(
+            &mut chat,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        for _ in 0..3 {
+            frame(&mut chat, vec![]);
+        }
+
+        // the right click chosen (the default): on the dock too, no arrow,
+        // and the emoji button's right click turns the row, opening no menu
+        // and no picker
+        use crate::settings::RecentEmojisToggle;
+        for control in [RecentEmojisToggle::RightClick, RecentEmojisToggle::Off] {
+            chat.recent_emojis.control = control;
+            for _ in 0..3 {
+                frame(&mut chat, vec![]);
+            }
+            assert!(rect(dock::recent_arrow_id()).is_none(), "{control:?}: no arrow");
+            let smile = rect(egui::Id::unique("chat_island_emoji")).expect("the emoji button").center();
+            frame(&mut chat, vec![egui::Event::PointerMoved(smile)]);
+            frame(&mut chat, vec![click(smile, egui::PointerButton::Secondary, true)]);
+            frame(&mut chat, vec![click(smile, egui::PointerButton::Secondary, false)]);
+            let (open, block_sections) = frame(&mut chat, vec![]);
+            assert_eq!(
+                chat.recent_emojis.take_toggle(),
+                control == RecentEmojisToggle::RightClick,
+                "{control:?}: the right click turns the row"
+            );
+            assert!(!open && !block_sections, "{control:?}: the right click opens no menu");
+            assert!(!chat.bar_emoji_open, "{control:?}: nor the picker");
+        }
     }
 
     /// The windows keep clear of the chat island raised over the dock's row
@@ -652,6 +690,7 @@ mod tests {
         assert!(field.center().x < 768.0, "the chat block is at the left of the dock: {field:?}");
 
         chat.recent_emojis = crate::ui::emoji::recent::Recent::demo("👍😂");
+        chat.recent_emojis.control = crate::settings::RecentEmojisToggle::Arrow;
         chat.recent_emojis.enabled = true;
         let raised = settle(&mut chat);
         let shown = (button("sit"), button("fly"));
@@ -679,6 +718,8 @@ mod tests {
         let p = crate::theme::Theme::default().palette();
         let mut panels = Panels::from_settings(&crate::settings::Settings::default());
         let mut chat = crate::ui::chat::ChatUi::default();
+        // the arrow, chosen over the default right click
+        chat.recent_emojis.control = crate::settings::RecentEmojisToggle::Arrow;
         let gestures = crate::gestures::Manager::default();
         let mut toolbar = ToolbarUi::default();
         toolbar.islands = true;
@@ -799,6 +840,7 @@ mod tests {
         );
 
         chat.recent_emojis = crate::ui::emoji::recent::Recent::demo("👍😂");
+        chat.recent_emojis.control = crate::settings::RecentEmojisToggle::Arrow;
         chat.recent_emojis.enabled = true;
         settle(&mut frame, &mut chat);
         assert_eq!(top(), bar, "the bar keeps its place and its height");
@@ -854,6 +896,53 @@ mod tests {
         chat.input.clear();
         settle(&mut frame, &mut chat);
         assert_eq!((field(), top(), button()), (plain, bar, beside), "a line again: all as before");
+
+        // Preferences › Chat chooses the right click or neither: no arrow,
+        // the field takes its room, the emoji button keeps its place
+        use crate::settings::RecentEmojisToggle;
+        let smile = || rect(egui::Id::unique("chat_island_emoji"), "the emoji button");
+        let with_arrow = smile();
+        for control in [RecentEmojisToggle::RightClick, RecentEmojisToggle::Off] {
+            chat.recent_emojis.control = control;
+            settle(&mut frame, &mut chat);
+            assert!(
+                ctx.read_response(dock::recent_arrow_id()).is_none(),
+                "{control:?}: no arrow is drawn"
+            );
+            let wider = field();
+            assert!(
+                wider.right() > plain.right() + chevron.width() / 2.0,
+                "{control:?}: the field reaches over the arrow's place: {wider:?}, {plain:?}"
+            );
+            assert_eq!(
+                (wider.left(), smile(), top(), button()),
+                (plain.left(), with_arrow, bar, beside),
+                "{control:?}: nothing else moves"
+            );
+            // the emoji button's right click turns the row with the right
+            // click chosen alone, and never opens the picker
+            let pos = smile().center();
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(vec![egui::Event::PointerMoved(pos), press(true)], &mut chat);
+            frame(vec![press(false)], &mut chat);
+            frame(vec![], &mut chat);
+            assert_eq!(
+                chat.recent_emojis.take_toggle(),
+                control == RecentEmojisToggle::RightClick,
+                "{control:?}: the right click turns the row"
+            );
+            assert!(!chat.bar_emoji_open, "{control:?}: the picker stays closed");
+            // its left click still opens the picker
+            click(&mut frame, &mut chat, pos);
+            assert!(chat.bar_emoji_open, "{control:?}: the left click opens the picker");
+            click(&mut frame, &mut chat, pos);
+            assert!(!chat.recent_emojis.take_toggle(), "{control:?}: and asks nothing of the row");
+        }
     }
 
     /// On the dock, the chat block's island alone rises for the recent
@@ -1085,5 +1174,112 @@ mod tests {
         let full = display.full_rects(&rects);
         assert_eq!(full.len(), buttons.len());
         assert_eq!(full[0], chat);
+    }
+
+    /// #5555: "Beside the chat bar" follows the chat block. The bottom island
+    /// used to keep the row at its left edge after the field had moved.
+    #[test]
+    fn conversation_thumbnails_follow_the_chat_block_off_the_bottom_bar() {
+        let ctx = egui::Context::default();
+        crate::theme::Theme::default().apply(&ctx, 1.0);
+        let p = crate::theme::Theme::default().palette();
+        let mut panels = Panels::from_settings(&crate::settings::Settings::default());
+        let mut chat = crate::ui::chat::ChatUi::default();
+        chat.thumbnails.set_bar_conversations_for_test(3);
+        let gestures = crate::gestures::Manager::default();
+        let settings = ToolbarSettings {
+            composed: true,
+            chat_composed: true,
+            ..Default::default()
+        };
+        let button = crate::ui::bars::top::button("bar_chat", "message-filled");
+        let status = islands::tests::status(true, true);
+        let icons = Icons::default();
+        let favorites = crate::ui::bars::favorites::View::default();
+        let mut width = 380.0;
+        let row = |bar: Bar| Row {
+            unread: 0,
+            latest_unread: None,
+            flash: 0.0,
+            flying: false,
+            seated: false,
+            mouselook: false,
+            ao_active: false,
+            locked: false,
+            favorites: &favorites,
+            bar,
+            style: Default::default(),
+            editing: false,
+            floating: false,
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                ..Default::default()
+            },
+            |ui| {
+                chrome::prepare(ui, &p, &status, &settings, false);
+                chrome::prepare_chat(ui.ctx(), &chat, 380.0);
+                let field = chrome::width(ui.ctx(), "bar_chat").expect("chat block");
+                assert!(
+                    (field - 380.0).abs() < 0.5,
+                    "the legacy island still owns the row until the block is asked to carry it"
+                );
+                chrome::attach_chat_thumbnails(ui.ctx(), &chat, false);
+                let full = chrome::width(ui.ctx(), "bar_chat").expect("chat block");
+                assert!(
+                    full > field + 20.0,
+                    "the row widens the block that holds the field: {full} vs {field}"
+                );
+                let top = row(Bar::Top);
+                let block =
+                    chrome::register(ui, &button, &top, egui::vec2(full, chrome::height(ui.ctx(), "bar_chat"))).expect("chat block");
+                let beside = crate::ui::chat::thumbnails::beside_rect(ui.ctx()).expect("row reserved beside the field");
+                assert!(
+                    beside.bottom() < 200.0,
+                    "the row stands with the block at the top, not on the bottom bar: {beside:?}"
+                );
+                assert!(
+                    (beside.top() - block.top()).abs() < 1.0,
+                    "the row shares the block's row: {beside:?} {block:?}"
+                );
+                assert!(
+                    (beside.left() - (block.left() + field + islands::GAP)).abs() < 1.0,
+                    "the row stands to the right of the field: {beside:?}, field {field}, block {block:?}"
+                );
+                assert!(beside.right() <= block.right() + 0.5);
+                chrome::show_chat(ui, &p, &icons, &mut panels, &mut chat, &gestures, None, &top, &mut width);
+                let place = chrome::chat_place(ui.ctx()).expect("the field's place");
+                assert!(
+                    (place.rect.width() - field).abs() < 1.0,
+                    "the chat lines follow the field, not the thumbnails: {place:?}"
+                );
+                assert!((place.rect.left() - block.left()).abs() < 1.0);
+
+                let row_h = chrome::height(ui.ctx(), "bar_chat");
+                chrome::attach_chat_thumbnails(ui.ctx(), &chat, true);
+                let stacked = chrome::height(ui.ctx(), "bar_chat");
+                assert!(stacked > row_h + 20.0, "a vertical bar grows along its column, not across it");
+                assert!(
+                    (chrome::width(ui.ctx(), "bar_chat").expect("chat block") - field).abs() < 0.5,
+                    "the column stays the field's width"
+                );
+                let mut column = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_size(egui::pos2(16.0, 48.0), egui::vec2(field, stacked + 8.0)))
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                let side = row(Bar::Left);
+                let block = chrome::register(&mut column, &button, &side, egui::vec2(field, stacked)).expect("side block");
+                let beside = crate::ui::chat::thumbnails::beside_rect(ui.ctx()).expect("row under the field");
+                assert!(
+                    beside.top() > block.top() + 20.0,
+                    "the squares run under the field: {beside:?} {block:?}"
+                );
+                assert!((beside.left() - block.left()).abs() < 1.0, "the column is not widened: {beside:?}");
+                assert!(beside.bottom() <= block.bottom() + 0.5);
+            },
+        );
+        output.textures_delta.clear();
     }
 }

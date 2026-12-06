@@ -20,6 +20,7 @@ pub mod adapter_choice;
 #[cfg(test)]
 mod alpha_mask_tests;
 pub mod arena;
+mod aurora_map;
 pub mod bc7;
 mod blend_exact;
 #[cfg(test)]
@@ -90,6 +91,8 @@ mod helpers;
 mod histogram;
 pub mod hud;
 mod label_depth;
+#[cfg(test)]
+mod light_skip_tests;
 pub mod light_tiles;
 pub mod look_thumbs;
 pub mod looks;
@@ -124,11 +127,15 @@ mod rlva;
 mod rt_flags_tests;
 mod rt_gi_counts;
 mod rt_gi_probes;
+mod rt_hit_light;
 mod rt_levels;
 mod rt_light_changes;
 mod rt_shadows;
 pub mod second_view;
 mod selection;
+mod setup_work;
+pub mod shader_prune;
+pub mod shader_reload;
 pub mod shadow_cull;
 mod shadow_merge;
 mod shutter;
@@ -331,7 +338,7 @@ pub use textures::{MASK_CUTOFF, MipLevel, alpha_coverage, build_mips, build_mips
 pub use types::*;
 pub use ui_blur::{blurred_backdrop, set_ui_blur};
 pub use ui_frame::{EguiFrame, EguiHandOver, vr_hint_marker};
-pub use ui_glass::{glass_diamond, glass_panel, glass_panel_faded, glass_region};
+pub use ui_glass::{glass_diamond, glass_panel, glass_panel_faded, glass_region, scale_glass_radius};
 pub use ui_world::end_world_labels;
 pub use upload::{StagedMesh, StagedTexture, StagingPool, TexelFormat};
 
@@ -352,21 +359,25 @@ pub(crate) const COMMON_SHADER: &str = concat!(
     include_str!("shaders/water_spectrum.wgsl")
 );
 
-/// Offline material iteration only. Normal viewers always use their baked shaders.
+/// The baked shader, or its files read from the source checkout: in the
+/// offline demo with `AURORA_DEMO_WATER_SHADERS=1` (material iteration),
+/// and in a development build that reloads its shaders (shader_reload.rs).
+/// Normal viewers always use their baked shaders.
 pub(crate) fn water_shader_source(files: &[&str], baked: &'static str) -> std::borrow::Cow<'static, str> {
-    if std::env::var_os("AURORA_DEMO").is_none() || std::env::var("AURORA_DEMO_WATER_SHADERS").as_deref() != Ok("1") {
+    let demo = std::env::var_os("AURORA_DEMO").is_some() && std::env::var("AURORA_DEMO_WATER_SHADERS").as_deref() == Ok("1");
+    let reload = files.iter().all(|f| shader_reload::reloadable(f)) && shader_reload::active();
+    if !demo && !reload {
         return baked.into();
     }
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
     let mut source = String::new();
     for file in files {
-        match std::fs::read_to_string(directory.join(file)) {
+        match shader_reload::read(file) {
             Ok(text) => {
                 source.push_str(&text);
                 source.push('\n');
             }
             Err(error) => {
-                log::warn!("offline water shader {file}: {error}; using baked source");
+                log::warn!("shader from the checkout {file}: {error}; using baked source");
                 return baked.into();
             }
         }
@@ -1105,6 +1116,7 @@ var<private> frame:FogFrame;
 {}
 {}
 {}
+{}
 @compute @workgroup_size(1)
 fn probe(@builtin(global_invocation_id) id:vec3<u32>) {{
     frame.camera_pos=vec4<f32>(0.0,0.0,-2.0,0.0);
@@ -1152,6 +1164,7 @@ fn probe(@builtin(global_invocation_id) id:vec3<u32>) {{
     result[id.x*2u+1u]=vec4<f32>(fog.color,water_dielectric(sin(angles[min(id.x,6u)]*0.01745329252)));
 }}
 "#,
+            crate::blend_tests::frame_accessors(common, &["frame_water_air"]),
             &function[..end],
             &common[common.find("fn water_fogs_source(").unwrap()..common.find("// Density of that fog").unwrap()],
             dielectric
@@ -1463,18 +1476,37 @@ fn probe(@builtin(global_invocation_id) id:vec3<u32>) {{
         validate(&format!("{}\n{}", crate::COMMON_SHADER, include_str!("shaders/ssr.wgsl")));
     }
 
-    /// The variants compiled while the soft shadows are off (`SOFT_PATH`
-    /// false in common.wgsl) are valid too.
+    /// The variants compiled without an optional path (`SOFT_PATH`,
+    /// `TRACE_PATH` or `SHADOW_PATH` false in common.wgsl: the soft shadows,
+    /// the ray tracing or the sun's shadows off) are valid too, each alone
+    /// and all together.
     #[test]
-    fn scene_and_ssr_shaders_without_the_soft_path_are_valid() {
-        let common = crate::renderer::common_shader_for(false);
-        validate(&format!(
-            "{}\n{}\n{}",
-            common,
-            include_str!("shaders/object.wgsl"),
-            include_str!("shaders/env.wgsl")
-        ));
-        validate(&format!("{}\n{}", common, include_str!("shaders/ssr.wgsl")));
+    fn scene_and_ssr_shaders_without_the_optional_paths_are_valid() {
+        use crate::renderer::ShaderPaths;
+        for paths in [
+            ShaderPaths {
+                soft: false,
+                ..ShaderPaths::ALL
+            },
+            ShaderPaths {
+                traced: false,
+                ..ShaderPaths::ALL
+            },
+            ShaderPaths {
+                shadows: false,
+                ..ShaderPaths::ALL
+            },
+            ShaderPaths::NONE,
+        ] {
+            let common = crate::renderer::common_shader_for(paths);
+            validate(&format!(
+                "{}\n{}\n{}",
+                common,
+                include_str!("shaders/object.wgsl"),
+                include_str!("shaders/env.wgsl")
+            ));
+            validate(&format!("{}\n{}", common, include_str!("shaders/ssr.wgsl")));
+        }
     }
 
     #[test]
