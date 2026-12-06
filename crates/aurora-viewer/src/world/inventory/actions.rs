@@ -71,9 +71,13 @@ pub const FULL: u32 = COPY | MODIFY | TRANSFER;
 /// LLPermissions::allowOperationBy with no group
 /// (indra/llinventory/llpermissions.cpp). The owner mask for the item's
 /// owner, the everyone mask for anyone else: a Library item, owned by the
-/// Library's account, allows what it allows everyone. An item built here
-/// before the server's reply (no owner yet), or asked before the login (no
-/// agent), counts as the agent's.
+/// Library's account, allows what it allows everyone. An item with no owner
+/// gets the everyone mask too, as allowOperationBy gives it (its owner never
+/// equals the agent): the viewer gives the agent as owner to the items it
+/// builds itself, as Firestorm does with gAgent. With no agent (before the
+/// login, where Firestorm's null requester is the system) nothing is owned
+/// either: no window reads the rights then, and the stricter answer is the
+/// safe one.
 pub fn agent_mask(item: &InvItem, agent: Uuid) -> u32 {
     if owned_by(item, agent) {
         item.owner_mask
@@ -85,7 +89,13 @@ pub fn agent_mask(item: &InvItem, agent: Uuid) -> u32 {
 /// Whether `agent` owns `item` itself, as [`agent_mask`] reads it: not a
 /// group's item, nor someone else's (the Library's account included).
 fn owned_by(item: &InvItem, agent: Uuid) -> bool {
-    !item.group_owned && (item.owner == agent || item.owner.is_nil() || agent.is_nil())
+    owns(item.group_owned, item.owner, agent)
+}
+
+/// LLPermissions::allowOperationBy's owner branch: not group-owned, and the
+/// owner is the agent. A nil owner or a nil agent never matches.
+fn owns(group_owned: bool, owner: Uuid, agent: Uuid) -> bool {
+    !group_owned && !agent.is_nil() && owner == agent
 }
 
 /// The rights an inventory row's label names after the item's name, its
@@ -106,10 +116,14 @@ pub fn label_missing_rights(item: &InvItem, agent: Uuid) -> u32 {
 
 /// [`agent_mask`] for an item of an object's contents, the same reading
 /// (LLViewerInventoryItem::getIsFullPerm): an object we may only modify
-/// keeps its owner's mask for its owner.
+/// keeps its owner's mask for its owner, and an item with no owner gets the
+/// everyone mask.
 pub fn task_agent_mask(item: &aurora_net::build::TaskItem, agent: Uuid) -> u32 {
-    let owned = !item.group_owned && (item.owner_id == agent || item.owner_id.is_nil() || agent.is_nil());
-    if owned { item.owner_mask } else { item.everyone_mask }
+    if owns(item.group_owned, item.owner_id, agent) {
+        item.owner_mask
+    } else {
+        item.everyone_mask
+    }
 }
 
 /// LLSidepanelItemInfo::updatePermissions (indra/newview/llsidepaneliteminfo.cpp):
@@ -312,6 +326,19 @@ pub fn appearance_xml_export_allowed(item: &InvItem, agent: Uuid) -> bool {
 /// isGodlikeWithoutAdminMenuFakery).
 pub fn asset_uuid_shown_to(inv: &Inventory, asset: Uuid, god: bool) -> bool {
     god || asset_uuid_shown(inv, asset)
+}
+
+/// The words that name an asset picked from the inventory, such as a
+/// material's map: the name of an item that holds it, else its UUID when
+/// [`asset_uuid_shown_to`] allows it, else `None` (the caller says the map is
+/// protected). LLMaterialEditor shows a map by its texture's name and never by
+/// a UUID the agent may not see (indra/newview/llmaterialeditor.cpp).
+pub fn asset_label(inv: &Inventory, asset: Uuid, god: bool) -> Option<String> {
+    inv.items
+        .values()
+        .find(|item| item.asset_id == asset)
+        .map(|item| item.name.clone())
+        .or_else(|| asset_uuid_shown_to(inv, asset, god).then(|| asset.to_string()))
 }
 
 pub fn parent(inv: &Inventory, id: Uuid) -> Option<Uuid> {
@@ -842,7 +869,13 @@ pub fn paste(
     }
     Ok(change)
 }
-pub fn group(inv: &Inventory, ids: &[Uuid], protected: &HashSet<Uuid>, worn: &HashSet<Uuid>) -> Result<Mutation, String> {
+/// Create folder from selection (`move_items_to_new_subfolder`,
+/// indra/newview/llinventoryfunctions.cpp, originally LGPL 2.1).
+/// `move_items_to_folder` changes each entry's parent and skips a protected
+/// folder type; it does not ask whether an item is worn. Worn blocks only a
+/// move into the Trash (`move_selection`). The worn set stays on the
+/// signature, beside the other moves, and is not consulted here.
+pub fn group(inv: &Inventory, ids: &[Uuid], protected: &HashSet<Uuid>, _worn: &HashSet<Uuid>) -> Result<Mutation, String> {
     let ids = roots(inv, ids);
     let to = ids
         .first()
@@ -856,9 +889,8 @@ pub fn group(inv: &Inventory, ids: &[Uuid], protected: &HashSet<Uuid>, worn: &Ha
         Operation::Folder { id, .. } => *id,
         _ => return Err(aurora_i18n::tr!("common-folder-not-found").into()),
     };
-    let holds_worn = worn_ancestors(inv, worn);
     for id in ids {
-        if !relocatable(inv, id, protected) || holds_worn.contains(&id) {
+        if !relocatable(inv, id, protected) {
             return Err(aurora_i18n::tr!("world-inventory-actions-the-selection-contains-a-protected-or-worn-item").into());
         }
         push_move(inv, id, new, &mut change)?;
