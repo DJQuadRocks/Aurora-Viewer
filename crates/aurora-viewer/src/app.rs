@@ -14261,6 +14261,7 @@ impl App {
         } else {
             aurora_render::ProbeFrame::default()
         };
+        t_part = self.scene.parts.lap(Part::ParamsProbeUpdate, t_part);
         let photo_shadows = self.photo_shadows();
         // Aurora Weather: the Weather window's clean-up button: the
         // footprints and the snow on avatars go now, the renderer's memory
@@ -14308,6 +14309,7 @@ impl App {
             let snowing = if self.weather_now.snowing() { self.weather_now.fall() } else { 0.0 };
             crate::scene::snow_trail::SnowTrails::press(&mut self.scene, &self.world, centre, reach, world_clock(), snowing);
         }
+        t_part = self.scene.parts.lap(Part::ParamsWeather, t_part);
         // demo: every frame drawn from the camera has the position its view
         // looks from (#3645). The Avatar Studio and VR place their own eyes,
         // and the shake pans the view alone.

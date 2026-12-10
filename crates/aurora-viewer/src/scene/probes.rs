@@ -720,7 +720,11 @@ impl ProbeManager {
                 // first in line: objects entering a large cell would else
                 // send a wide area to the default probe at each scan.
                 p.complete = old.complete && (!moved || p.kind == 0.0);
-                p.last_update = if moved { None } else { old.last_update };
+                // (an automatic probe keeps its capture time when it moves: a
+                // vehicle crossing a cell moves its bounds at every scan, and
+                // clearing it made the probe "waiting", a face drawn at every
+                // frame instead of at the refresh rate)
+                p.last_update = if moved && p.kind != 0.0 { None } else { old.last_update };
                 p.fade = if p.complete { old.fade } else { 0.0 };
             }
             next.insert(k, p);
@@ -849,6 +853,38 @@ mod tests {
         m.update(&scene, &world, Vec3::ZERO, 0.0, start + 10 * tick);
         let p = &m.probes[&cell_key(2)];
         assert!(p.slot.is_none() && !p.complete && p.fade == 0.0);
+    }
+
+    #[test]
+    fn a_cell_that_moves_keeps_its_capture_time_and_stays_paced() {
+        let start = Instant::now();
+        let world = World::new(Arc::new(crate::scene::avatar::AvatarLibrary::load()));
+        let mut m = ProbeManager {
+            slots: 3,
+            default_complete: true,
+            default_last: Some(start),
+            ..Default::default()
+        };
+        let mut old = cell_probe(Vec3::new(10.0, 0.0, 0.0), 8.0, true);
+        old.last_update = Some(start);
+        m.probes.insert(cell_key(0), old);
+        // a scan finds the same cell with its bounds moved by a vehicle
+        let mut found = HashMap::new();
+        found.insert(cell_key(0), cell_probe(Vec3::new(14.0, 2.0, 0.0), 9.0, false));
+        m.commit(
+            ScanPass {
+                found,
+                ..Default::default()
+            },
+            &world,
+            start,
+        );
+        let p = &m.probes[&cell_key(0)];
+        assert!(p.complete && p.last_update == Some(start));
+        // so every frame at 240 fps is not a face: the refresh rate holds
+        let order = [cell_key(0)];
+        let faces = faces_over(&mut m, &order, start, 240, 1.0 / 240.0);
+        assert!(faces <= 61, "{faces}");
     }
 
     #[test]
@@ -1042,11 +1078,12 @@ mod tests {
             p.fade = 1.0;
             p.last_update = Some(now);
         }
-        // its bounds move: still shown, and first in line for a new capture
+        // its bounds move: still shown, and it keeps its capture time (the
+        // oldest capture is redrawn first, at the refresh rate)
         m.commit(pass(&[(a, cell(40.0, 60.0))]), &world, now);
         let p = &m.probes[&ka];
         assert!(p.complete && p.fade == 1.0 && p.retired.is_none() && p.slot == Some(3));
-        assert!(p.last_update.is_none());
+        assert_eq!(p.last_update, Some(now));
         // gone from the scan: retired, not dropped; found again: back
         m.commit(pass(&[(b, cell(40.0, 60.0))]), &world, now);
         assert_eq!(m.probes[&ka].retired, Some(now));

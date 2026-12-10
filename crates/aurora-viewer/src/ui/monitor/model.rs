@@ -370,6 +370,8 @@ fn main_steps(f: &Averages) -> Vec<(RowId, f64)> {
             (Part::ParamsPartSim, RowId::SceneParticles),
             (Part::ParamsPartList, RowId::SceneParticles),
             (Part::ParamsLights, RowId::SceneLights),
+            (Part::ParamsProbeUpdate, RowId::SceneLights),
+            (Part::ParamsWeather, RowId::SceneLights),
             (Part::ParamsProbes, RowId::SceneLights),
             (Part::ParamsMirror, RowId::RenderWater),
             (Part::ParamsEnv, RowId::RenderTerrain),

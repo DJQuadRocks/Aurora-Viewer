@@ -198,8 +198,11 @@ pub enum Part {
     ParamsPartList,
     /// Local lights nearest to the camera.
     ParamsLights,
-    /// Reflection probes (candidate scan, slots, face to capture), then
-    /// the frame parameters put together.
+    /// `ProbeManager::update`: candidate scan, slots, face to capture.
+    ParamsProbeUpdate,
+    /// Weather state of the frame: sand, snow on avatars, footprints.
+    ParamsWeather,
+    /// The frame parameters put together (rain, fog, debris, looks, dof).
     ParamsProbes,
     /// Top and bottom bars.
     UiBars,
@@ -234,7 +237,7 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 37] = [
+    pub const ALL: [Part; 39] = [
         Part::Fetched,
         Part::Geometry,
         Part::Decoded,
@@ -258,6 +261,8 @@ impl Part {
         Part::ParamsPartSim,
         Part::ParamsPartList,
         Part::ParamsLights,
+        Part::ParamsProbeUpdate,
+        Part::ParamsWeather,
         Part::ParamsProbes,
         Part::UiBars,
         Part::UiTags,
@@ -308,6 +313,8 @@ impl Part {
             Part::ParamsPartSim => "part_sim",
             Part::ParamsPartList => "part_list",
             Part::ParamsLights => "lights",
+            Part::ParamsProbeUpdate => "probe_update",
+            Part::ParamsWeather => "weather",
             Part::ParamsProbes => "probes",
             Part::UiBars => "bars",
             Part::UiTags => "tags",
@@ -1434,7 +1441,10 @@ mod tests {
             l.contains(" s_sync_alpha=0.00 | p_screen=0.00 p_env=0.00 p_mirror=0.00 p_part_sources=0.00 p_part_sim=0.52 "),
             "{l}"
         );
-        assert!(l.contains(" p_lights=0.00 p_probes=0.00 | u_bars=0.00 u_tags=0.25 "), "{l}");
+        assert!(
+            l.contains(" p_lights=0.00 p_probe_update=0.00 p_weather=0.00 p_probes=0.00 | u_bars=0.00 u_tags=0.25 "),
+            "{l}"
+        );
         assert!(
             l.contains(" u_pass=0.85 ui_shapes=600 ui_meshes=40 ui_vertices=21373 ui_vertices_max=90000 | gpu="),
             "{l}"
