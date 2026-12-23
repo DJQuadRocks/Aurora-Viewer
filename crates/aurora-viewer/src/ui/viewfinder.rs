@@ -5,7 +5,7 @@
 //! exposure bar, the histogram, the level, the dock for the mouse, the
 //! quick menu, the help, a drawer with every setting of the photo panel,
 //! the isolation panel (`isolate`) and the camera presets (`presets`). The logic is `snapshot::viewfinder`, the frames and the keys
-//! `app::viewfinder`; TASKS.md (photo window, part 6) tells what it does.
+//! `app::viewfinder`; the AV plan (photo window, part 6) tells what it does.
 
 use super::snapshot::{self as panel, Action, Destination, SnapshotUi, View};
 use super::widgets;
@@ -178,6 +178,8 @@ pub struct Frame<'a> {
     pub preset_object: Option<String>,
     /// The poser's window shows over the viewfinder.
     pub posing: bool,
+    /// Chat is open over the photo.
+    pub chat: bool,
     /// The session's photos (`ui::photo_reel`).
     pub reel: &'a crate::ui::photo_reel::ReelView<'a>,
 }
@@ -187,6 +189,8 @@ pub struct Keys<'a> {
     pub menu: &'a str,
     pub af_mode: &'a str,
     pub first_person: Option<&'a str>,
+    /// Chat: B when it is free, and the Nearby Chat shortcut.
+    pub chat: &'a str,
 }
 
 /// What the viewfinder asks of the app.
@@ -216,6 +220,8 @@ pub enum Out {
     Preset(Preset),
     /// The poser's window opened or closed (#1389).
     Poser,
+    /// Chat over the photo, opened or closed.
+    Chat,
     /// The reel's stack or quick view.
     Reel(crate::ui::photo_reel::ReelAction),
     /// Out of the photo mode.
@@ -1706,9 +1712,9 @@ impl Viewfinder {
                             out.push(Out::Isolate(Isolate::Picking(false)));
                         }
                     }
-                    // six above the shutter, six under it (the panels of
-                    // the shot together; the session's photos are bottom
-                    // left, `reel_tray`)
+                    // the panels of the shot under the shutter, then chat,
+                    // help and leave (the session's photos are bottom left,
+                    // `reel_tray`)
                     ui.add_space(6.0);
                     self.shutter_button(ui, p, out);
                     ui.add_space(6.0);
@@ -1765,6 +1771,15 @@ impl Viewfinder {
                     // the avatar without leaving the shot
                     if dock_button(ui, p, Face::Icon("wand"), aurora_i18n::tr!("photo-vf-poser-tip"), f.posing) {
                         out.push(Out::Poser);
+                    }
+                    if dock_button(
+                        ui,
+                        p,
+                        Face::Icon("message-filled"),
+                        &aurora_i18n::tr!("photo-vf-chat-tip", key = f.keys.chat),
+                        f.chat,
+                    ) {
+                        out.push(Out::Chat);
                     }
                     if dock_button(ui, p, Face::Text("?"), aurora_i18n::tr!("photo-vf-help-tip"), self.help) {
                         self.help = !self.help;
@@ -2058,6 +2073,7 @@ impl Viewfinder {
                             if let Some(k) = f.keys.first_person {
                                 v.push((k.to_owned(), aurora_i18n::tr!("photo-vf-help-first-person-text")));
                             }
+                            v.push((f.keys.chat.to_owned(), aurora_i18n::tr!("photo-vf-help-chat-text")));
                             v.push((
                                 aurora_i18n::tr!("photo-vf-help-h").to_owned(),
                                 aurora_i18n::tr!("photo-vf-help-h-text"),
@@ -2069,7 +2085,7 @@ impl Viewfinder {
                             v
                         }),
                     ];
-                    egui::ScrollArea::vertical()
+                    crate::ui::scroll_area::ScrollArea::vertical()
                         .id_salt("vf_help_scroll")
                         .max_height((screen.height() - 112.0).max(80.0))
                         .show(ui, |ui| {
@@ -2136,7 +2152,7 @@ impl Viewfinder {
                     });
                     let mut actions = Vec::new();
                     // above the bottom bar, the shutter and the gallery under it
-                    let room = (screen.height() - 128.0 - 120.0 - 170.0).max(160.0);
+                    let room = (screen.height() - 128.0 - 120.0 - 190.0).max(160.0);
                     panel.drawer(ui, p, s, fov, default_fov, view, room, &mut actions);
                     out.extend(actions.into_iter().map(Out::Panel));
                 });
